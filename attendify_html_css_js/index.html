@@ -55,6 +55,26 @@
             <button class="action-row" type="button" data-go="reports"><span class="action-symbol gold">▥</span><span><strong>View reports</strong><small>Review the class summary</small></span><span aria-hidden="true">›</span></button>
           </article>
         </div>
+        <article class="panel overview-qr-panel teacher-only" id="overviewQrPanel" hidden>
+          <div class="panel-heading">
+            <div><p class="section-kicker">Quick attendance</p><h3>Student QR codes</h3></div>
+            <span class="qr-card-icon" aria-hidden="true">▦</span>
+          </div>
+          <p class="muted">Scan a student’s code to mark them present, or show their personal roll-number QR.</p>
+          <div class="overview-qr-actions">
+            <button class="button button-primary" type="button" id="overviewScanQr">Scan student QR</button>
+            <label class="student-qr-picker" for="studentQrSelect">
+              <span>Select student</span>
+              <select id="studentQrSelect"></select>
+            </label>
+            <button class="button button-secondary" type="button" id="showStudentQr">Show student QR</button>
+          </div>
+          <div class="student-qr-preview" id="studentQrPreview" hidden>
+            <img id="studentQrImage" alt="QR code for selected student's roll number">
+            <p id="studentQrCaption"></p>
+          </div>
+          <p class="qr-card-note">QR contains the student’s roll number. Keep student codes private.</p>
+        </article>
       </section>
 
       <section class="view" id="students" aria-labelledby="studentsTitle">
@@ -68,7 +88,7 @@
       <section class="view" id="attendance" aria-labelledby="attendanceTitle">
         <div class="section-heading"><div><p class="section-kicker">Class register</p><h2 id="attendanceTitle">Attendance</h2></div><span class="date-chip" id="attendanceDate"></span></div>
         <article class="panel">
-          <div class="attendance-toolbar"><div><h3>Today’s class</h3><p>Update each student’s status.</p></div><button class="button button-secondary teacher-only" id="markAllPresent" type="button">Mark all present</button></div>
+          <div class="attendance-toolbar"><div><h3>Today’s class</h3><p>Update each student’s status.</p></div><div class="attendance-actions"><button class="button button-secondary teacher-only" id="scanQrButton" type="button" hidden>▦ Scan student QR</button><button class="button button-secondary teacher-only" id="markAllPresent" type="button">Mark all present</button></div></div>
           <div class="table-wrap"><table><thead><tr><th scope="col">Student</th><th scope="col">Roll number</th><th scope="col">Department</th><th scope="col">Status</th></tr></thead><tbody id="attendanceTable"></tbody></table></div>
           <div class="attendance-footer"><span id="attendanceSummary" aria-live="polite">0 present · 0 absent</span><button class="button button-primary teacher-only" id="saveAttendance" type="button">Save attendance</button></div>
         </article>
@@ -99,6 +119,21 @@
       <label>Year<select name="year"><option>1st Year</option><option>2nd Year</option><option>3rd Year</option><option>4th Year</option></select></label>
       <div class="dialog-actions"><button class="button button-secondary" id="cancelDialog" type="button">Cancel</button><button class="button button-primary" type="submit">Save student</button></div>
     </form>
+  </dialog>
+  <dialog id="qrDialog" aria-labelledby="qrDialogTitle">
+    <div class="qr-dialog-content">
+      <div class="dialog-heading">
+        <div><p class="section-kicker">Teacher tool</p><h2 id="qrDialogTitle">Scan student QR</h2></div>
+        <button class="dialog-close" id="closeQrDialog" type="button" aria-label="Close QR scanner">×</button>
+      </div>
+      <p class="qr-instructions">Scan a student code containing their roll number. Attendance will be marked present; save the register to keep the change.</p>
+      <video id="qrVideo" class="qr-video" autoplay muted playsinline aria-label="Camera view for scanning a student QR code"></video>
+      <p class="qr-status" id="qrStatus" role="status" aria-live="polite">Starting camera…</p>
+      <form class="qr-manual-form" id="qrManualForm">
+        <label for="qrManualValue">Enter scanned roll number</label>
+        <div><input id="qrManualValue" autocomplete="off" placeholder="e.g. IT2026001" required><button class="button button-secondary" type="submit">Mark present</button></div>
+      </form>
+    </div>
   </dialog>
   <div class="toast" id="toast" role="status" aria-live="polite"></div>
   <script src="js/app.js"></script>

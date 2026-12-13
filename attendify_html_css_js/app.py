@@ -3,8 +3,10 @@ import secrets
 import sqlite3
 from pathlib import Path
 
-from flask import Flask, jsonify, redirect, request, send_from_directory, session
+from flask import Flask, Response, jsonify, redirect, request, send_from_directory, session
 from werkzeug.security import check_password_hash, generate_password_hash
+import qrcode
+import qrcode.image.svg
 
 ROOT = Path(__file__).resolve().parent
 DATABASE = ROOT / "attendify.db"
@@ -50,6 +52,16 @@ def init_db():
                 created_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP
             )
         """)
+        account_count = connection.execute("SELECT COUNT(*) FROM users").fetchone()[0]
+        if account_count == 0:
+            connection.execute(
+                "INSERT INTO users (name, email, password_hash) VALUES (?, ?, ?)",
+                (
+                    "Sivapriya",
+                    "sivapriya@example.com",
+                    generate_password_hash("sivapriya"),
+                ),
+            )
 
 def current_user():
     user_id = session.get("user_id")
@@ -106,7 +118,7 @@ def signup():
         user_id = cursor.lastrowid
     session.clear()
     session["user_id"] = user_id
-    return jsonify(name=name, email=email)
+    return jsonify(name=name, email=email, role="teacher")
 
 @app.post("/api/login")
 def login():
@@ -121,7 +133,7 @@ def login():
         return jsonify(error="The email or password is incorrect."), 401
     session.clear()
     session["user_id"] = user["id"]
-    return jsonify(name=user["name"], email=user["email"])
+    return jsonify(name=user["name"], email=user["email"], role="teacher")
 
 @app.post("/api/logout")
 def logout():
@@ -133,7 +145,21 @@ def me():
     user = current_user()
     if not user:
         return jsonify(error="Not authenticated"), 401
-    return jsonify(id=user["id"], name=user["name"], email=user["email"])
+    return jsonify(id=user["id"], name=user["name"], email=user["email"], role="teacher")
+
+@app.get("/api/student-qr/<path:roll>")
+def student_qr(roll):
+    if not current_user():
+        return jsonify(error="Not authenticated"), 401
+    roll = roll.strip()
+    if not roll or len(roll) > 30 or any(ord(char) < 32 for char in roll):
+        return jsonify(error="Invalid student roll number."), 400
+    qr = qrcode.make(roll, image_factory=qrcode.image.svg.SvgPathImage, box_size=8, border=4)
+    image = qr.to_string(encoding="unicode")
+    response = Response(image, mimetype="image/svg+xml")
+    response.headers["Cache-Control"] = "private, no-store"
+    response.headers["X-Content-Type-Options"] = "nosniff"
+    return response
 
 if __name__ == "__main__":
     init_db()

@@ -3,8 +3,11 @@ fetch("/api/me",{credentials:"same-origin"}).then(response=>{
   return response.json();
 }).then(user=>{
   if(!user)return;
+  document.body.dataset.role=user.role;
+  $("scanQrButton").hidden=user.role!=="teacher";
+  $("overviewQrPanel").hidden=user.role!=="teacher";
   $("profileName").textContent=user.name;
-  $("profileRole").textContent="Teacher";
+  $("profileRole").textContent=user.role==="teacher"?"Teacher":"Student";
   $("topAvatar").textContent=user.name.split(/\s+/).map(part=>part[0]).join("").slice(0,2).toUpperCase();
   $("topAvatar").setAttribute("aria-label",user.name);
 });
@@ -59,6 +62,19 @@ function renderDashboard(){
     const status=records[s.roll],detail=status==="Present"?"Present":status==="Absent"?"Absent":"Not marked";
     return `<div class="register-row"><span class="mini-avatar">${initials(s.name)}</span><span><strong>${escapeHTML(s.name)}</strong><small>${escapeHTML(detail)}</small></span></div>`;
   }).join("")||'<p class="muted">Add students to start attendance.</p>';
+  renderStudentQrOptions();
+}
+function renderStudentQrOptions(){
+  const select=$("studentQrSelect");
+  const selected=select.value;
+  select.innerHTML=students.map(s=>`<option value="${escapeHTML(s.roll)}">${escapeHTML(s.name)} · ${escapeHTML(s.roll)}</option>`).join("");
+  if(students.some(s=>s.roll===selected))select.value=selected;
+  $("showStudentQr").disabled=students.length===0;
+  if(!students.some(s=>s.roll===selected)){
+    $("studentQrPreview").hidden=true;
+    if(studentQrUrl)URL.revokeObjectURL(studentQrUrl);
+    studentQrUrl=null;
+  }
 }
 function renderStudents(){
   const query=$("studentSearch").value.trim().toLowerCase();
@@ -92,6 +108,167 @@ $("markAllPresent").addEventListener("click",()=>{students.forEach(s=>pendingAtt
 $("saveAttendance").addEventListener("click",()=>{
   attendance[todayKey]={};students.forEach(s=>attendance[todayKey][s.roll]=pendingAttendance[s.roll]||"Present");saveAttendance();renderDashboard();renderReports();showToast("Attendance saved in this browser.");
 });
+
+const qrDialog=$("qrDialog");
+const qrVideo=$("qrVideo");
+const qrStatus=$("qrStatus");
+let qrStream=null,qrFrame=null,qrDetector=null,qrBusy=false;
+let qrDecoderPromise=null,qrLastScan=0;
+let studentQrUrl=null;
+const qrCanvas=document.createElement("canvas");
+const qrContext=qrCanvas.getContext("2d",{willReadFrequently:true});
+
+function stopQrCamera(){
+  if(qrFrame!==null)cancelAnimationFrame(qrFrame);
+  qrFrame=null;
+  if(qrStream)qrStream.getTracks().forEach(track=>track.stop());
+  qrStream=null;
+  qrVideo.srcObject=null;
+}
+
+function markQrStudentPresent(rawValue){
+  const roll=String(rawValue).trim();
+  const student=students.find(s=>s.roll.toLowerCase()===roll.toLowerCase());
+  if(!student){
+    qrStatus.textContent=`No student found for “${roll}”. Scan a QR containing the student's roll number.`;
+    return false;
+  }
+  pendingAttendance[student.roll]="Present";
+  const select=Array.from(document.querySelectorAll(".attendance-select")).find(item=>item.dataset.roll===student.roll);
+  if(select)select.value="Present";
+  updateAttendanceSummary();
+  qrStatus.textContent=`${student.name} marked present. Save the register to record attendance.`;
+  showToast(`${student.name} marked present.`);
+  stopQrCamera();
+  return true;
+}
+
+async function scanQrFrame(){
+  if(!qrStream||(!qrDetector&&!window.jsQR)||qrBusy)return;
+  const timestamp=performance.now();
+  if(timestamp-qrLastScan<120){
+    qrFrame=requestAnimationFrame(scanQrFrame);
+    return;
+  }
+  qrLastScan=timestamp;
+  qrBusy=true;
+  try{
+    let value;
+    if(qrDetector){
+      const codes=await qrDetector.detect(qrVideo);
+      value=codes[0]?.rawValue;
+    }else if(qrVideo.videoWidth&&qrVideo.videoHeight){
+      const scale=Math.min(1,640/qrVideo.videoWidth);
+      qrCanvas.width=Math.round(qrVideo.videoWidth*scale);
+      qrCanvas.height=Math.round(qrVideo.videoHeight*scale);
+      qrContext.drawImage(qrVideo,0,0,qrCanvas.width,qrCanvas.height);
+      const frame=qrContext.getImageData(0,0,qrCanvas.width,qrCanvas.height);
+      value=window.jsQR(frame.data,frame.width,frame.height,{inversionAttempts:"dontInvert"})?.data;
+    }
+    if(value)markQrStudentPresent(value);
+  }catch(error){
+    qrStatus.textContent=`QR scan error: ${error.message}`;
+    stopQrCamera();
+  }finally{
+    qrBusy=false;
+    if(qrStream)qrFrame=requestAnimationFrame(scanQrFrame);
+  }
+}
+
+function loadQrDecoder(){
+  if(window.jsQR)return Promise.resolve();
+  if(qrDecoderPromise)return qrDecoderPromise;
+  qrDecoderPromise=new Promise((resolve,reject)=>{
+    const script=document.createElement("script");
+    script.src="https://cdn.jsdelivr.net/npm/jsqr@1.4.0/dist/jsQR.js";
+    script.async=true;
+    script.onload=()=>window.jsQR?resolve():reject(new Error("QR decoding library did not initialize."));
+    script.onerror=()=>reject(new Error("Could not load QR decoding library."));
+    document.head.appendChild(script);
+  }).catch(error=>{
+    qrDecoderPromise=null;
+    throw error;
+  });
+  return qrDecoderPromise;
+}
+
+async function startQrCamera(){
+  qrStatus.textContent="Starting camera…";
+  if(!window.isSecureContext||!navigator.mediaDevices?.getUserMedia){
+    qrStatus.textContent="Camera access requires HTTPS or localhost. You can enter the scanned roll number below.";
+    return;
+  }
+  try{
+    if("BarcodeDetector" in window){
+      try{
+        const formats=await BarcodeDetector.getSupportedFormats();
+        if(formats.includes("qr_code"))qrDetector=new BarcodeDetector({formats:["qr_code"]});
+      }catch{
+        qrDetector=null;
+      }
+    }
+    if(!qrDetector){
+      qrStatus.textContent="Loading QR scanner…";
+      await loadQrDecoder();
+    }
+    qrStream=await navigator.mediaDevices.getUserMedia({video:{facingMode:{ideal:"environment"}},audio:false});
+    qrVideo.srcObject=qrStream;
+    await qrVideo.play();
+    qrStatus.textContent="Camera ready. Point it at a student's QR code.";
+    qrFrame=requestAnimationFrame(scanQrFrame);
+  }catch(error){
+    stopQrCamera();
+    qrStatus.textContent=error.name==="NotAllowedError"
+      ?"Camera permission was denied. Allow camera access or enter the roll number below."
+      :error.message==="Could not load QR decoding library."
+        ?"Could not load the QR scanner. Check your internet connection or enter the roll number below."
+        :`Could not start the camera: ${error.message}`;
+  }
+}
+
+$("scanQrButton").addEventListener("click",()=>{
+  if(document.body.dataset.role!=="teacher")return;
+  openQrScanner();
+});
+function openQrScanner(){
+  if(document.body.dataset.role!=="teacher")return;
+  qrDialog.showModal();
+  startQrCamera();
+}
+$("overviewScanQr").addEventListener("click",openQrScanner);
+$("closeQrDialog").addEventListener("click",()=>qrDialog.close());
+qrDialog.addEventListener("close",stopQrCamera);
+$("qrManualForm").addEventListener("submit",event=>{
+  event.preventDefault();
+  markQrStudentPresent($("qrManualValue").value);
+});
+$("showStudentQr").addEventListener("click",async()=>{
+  const roll=$("studentQrSelect").value;
+  if(!roll)return;
+  const student=students.find(s=>s.roll===roll);
+  if(!student)return;
+  const caption=$("studentQrCaption");
+  const button=$("showStudentQr");
+  button.disabled=true;
+  caption.textContent="Generating student QR…";
+  try{
+    const response=await fetch(`/api/student-qr/${encodeURIComponent(roll)}`,{credentials:"same-origin"});
+    if(!response.ok)throw new Error(response.status===401?"Sign in again to generate student QR codes.":"Could not generate the student QR code.");
+    const blob=await response.blob();
+    if(studentQrUrl)URL.revokeObjectURL(studentQrUrl);
+    studentQrUrl=URL.createObjectURL(blob);
+    $("studentQrImage").src=studentQrUrl;
+    $("studentQrImage").alt=`QR code for ${student.name}, roll number ${student.roll}`;
+    caption.textContent=`${student.name} · ${student.roll}`;
+    $("studentQrPreview").hidden=false;
+  }catch(error){
+    caption.textContent=error.message;
+    $("studentQrPreview").hidden=false;
+  }finally{
+    button.disabled=students.length===0;
+  }
+});
+
 function renderReports(){
   const records=getTodayRecords(),present=students.filter(s=>records[s.roll]==="Present").length,absent=students.filter(s=>records[s.roll]==="Absent").length;
   const rate=students.length?Math.round(present/students.length*100):0;$("reportStudents").textContent=students.length;$("reportPresent").textContent=present;$("reportAbsent").textContent=absent;$("reportRate").textContent=`${rate}%`;

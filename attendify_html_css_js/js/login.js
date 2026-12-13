@@ -1,6 +1,19 @@
+function connectionHelp(){
+  const wrongServer=window.location.protocol==="file:"||(window.location.port&&window.location.port!=="5000");
+  const startCommand=".venv/bin/python app.py";
+  if(wrongServer)return `Open this app through Flask, not Live Server: run ${startCommand} in the project folder, then visit http://127.0.0.1:5000/login.html.`;
+  return `Attendify's Flask server is not responding. Run ${startCommand} in the project folder, then reload this page.`;
+}
+
 async function checkSession(){
-  const response=await fetch("/api/me",{credentials:"same-origin"});
-  if(response.ok)window.location.replace("index.html");
+  const error=document.getElementById("loginError");
+  try{
+    const response=await fetch("/api/me",{credentials:"same-origin"});
+    if(response.ok){window.location.replace("index.html");return;}
+    if(response.status===404)error.textContent=connectionHelp();
+  }catch{
+    error.textContent=connectionHelp();
+  }
 }
 checkSession();
 
@@ -33,7 +46,21 @@ async function submitCredentials(url,payload,form,error){
   if(!form.checkValidity()){error.textContent="Complete all fields correctly.";return;}
   try{
     const response=await fetch(url,{method:"POST",headers:{"Content-Type":"application/json"},credentials:"same-origin",body:JSON.stringify(payload)});
-    const result=await response.json();
+    const contentType=response.headers.get("content-type")||"";
+    if(!contentType.includes("application/json")){
+      const staticServer=window.location.protocol==="file:"||(window.location.port&&!["5000","80","443"].includes(window.location.port));
+      error.textContent=staticServer
+        ?connectionHelp()
+        :response.status>=500
+        ?`The Flask server returned an error (HTTP ${response.status}). Check the terminal running app.py for details.`
+        :connectionHelp();
+      return;
+    }
+    let result;
+    try{result=await response.json()}catch{
+      error.textContent="The Flask server returned invalid JSON. Restart it with .venv/bin/python app.py and try again.";
+      return;
+    }
     if(!response.ok){error.textContent=result.error||"Unable to continue.";return;}
     window.location.replace("index.html");
   }catch{error.textContent="Could not reach the server. Please try again."}
