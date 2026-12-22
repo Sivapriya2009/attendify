@@ -88,6 +88,8 @@ def login_page():
 
 @app.route("/<path:filename>")
 def static_files(filename):
+    if ".." in filename or not (filename in ("index.html", "login.html") or filename.startswith(("css/", "js/"))):
+        return "Not found", 404
     public_files = {"login.html", "css/styles.css", "js/login.js"}
     protected = filename in {"index.html"} or filename.startswith("js/") or filename.startswith("css/")
     if protected and filename not in public_files and not current_user():
