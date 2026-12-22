@@ -4,6 +4,7 @@ fetch("/api/me",{credentials:"same-origin"}).then(response=>{
 }).then(user=>{
   if(!user)return;
   document.body.dataset.role=user.role;
+  profileName=user.name;
   $("scanQrButton").hidden=user.role!=="teacher";
   $("overviewQrPanel").hidden=user.role!=="teacher";
   $("profileName").textContent=user.name;
@@ -12,21 +13,16 @@ fetch("/api/me",{credentials:"same-origin"}).then(response=>{
   $("topAvatar").setAttribute("aria-label",user.name);
 });
 
-const starterStudents=[
-  {name:"Aarav Kumar",roll:"IT2026001",department:"Information Technology",year:"1st Year"},
-  {name:"Diya Sharma",roll:"IT2026002",department:"Information Technology",year:"1st Year"},
-  {name:"Rohan Patel",roll:"CS2026003",department:"Computer Science",year:"1st Year"},
-  {name:"Meera Nair",roll:"EC2026004",department:"Electronics & Communication",year:"1st Year"},
-  {name:"Ishaan Das",roll:"IT2026005",department:"Information Technology",year:"1st Year"},
-  {name:"Ananya Rao",roll:"ME2026006",department:"Mechanical Engineering",year:"1st Year"}
-];
 const $=id=>document.getElementById(id);
 function loadJSON(key,fallback){try{return JSON.parse(localStorage.getItem(key))??fallback}catch{return fallback}}
-const storedStudents=loadJSON("attendify_students",starterStudents);
-let students=Array.isArray(storedStudents)?storedStudents.filter(s=>s&&["name","roll","department","year"].every(k=>typeof s[k]==="string")):starterStudents;
+const storedStudents=loadJSON("attendify_students",[]);
+const starterRolls=new Set(["IT2026001","IT2026002","CS2026003","EC2026004","IT2026005","ME2026006"]);
+let students=Array.isArray(storedStudents)?storedStudents.filter(s=>s&&["name","roll","department","year"].every(k=>typeof s[k]==="string")&&!starterRolls.has(String(s.roll).toUpperCase())):[];
 const storedAttendance=loadJSON("attendify_attendance",{});
 let attendance=storedAttendance&&typeof storedAttendance==="object"&&!Array.isArray(storedAttendance)?storedAttendance:{};
+Object.values(attendance).forEach(records=>{if(records&&typeof records==="object"&&!Array.isArray(records)){starterRolls.forEach(roll=>delete records[roll])}});
 let pendingAttendance={};
+let profileName="";
 const now=new Date();
 const todayKey=`${now.getFullYear()}-${String(now.getMonth()+1).padStart(2,"0")}-${String(now.getDate()).padStart(2,"0")}`;
 const todayLabel=now.toLocaleDateString(undefined,{weekday:"short",day:"numeric",month:"long",year:"numeric"});
@@ -42,7 +38,7 @@ function goTo(view){
     const active=button.dataset.view===view;button.classList.toggle("active",active);
     if(active)button.setAttribute("aria-current","page");else button.removeAttribute("aria-current");
   });
-  const titles={dashboard:"Good morning, Maya",students:"Student directory",attendance:"Daily attendance",reports:"Attendance reports",settings:"Workspace settings"};
+  const titles={dashboard:profileName?`Good morning, ${profileName}`:"Good morning",students:"Student directory",attendance:"Daily attendance",reports:"Attendance reports",settings:"Workspace settings"};
   $("pageTitle").textContent=titles[view]||"Attendify";$("sidebar").classList.remove("open");$("menuButton").setAttribute("aria-expanded","false");
   if(view==="students")renderStudents();if(view==="attendance")renderAttendance();if(view==="reports")renderReports();if(view==="dashboard")renderDashboard();
   window.scrollTo({top:0,behavior:"smooth"});
@@ -79,7 +75,7 @@ function renderStudentQrOptions(){
 function renderStudents(){
   const query=$("studentSearch").value.trim().toLowerCase();
   const filtered=students.filter(s=>[s.name,s.roll,s.department].some(v=>v.toLowerCase().includes(query)));
-  $("studentsTable").innerHTML=filtered.map(s=>`<tr><td>${studentCell(s)}</td><td>${escapeHTML(s.roll)}</td><td>${escapeHTML(s.department)}</td><td>${escapeHTML(s.year)}</td><td><span class="status">Active</span></td><td class="teacher-only"><button class="action-delete" type="button" data-delete="${escapeHTML(s.roll)}">Delete</button></td></tr>`).join("")||'<tr><td colspan="6">No matching students found.</td></tr>';
+  $("studentsTable").innerHTML=filtered.map(s=>`<tr><td>${studentCell(s)}</td><td>${escapeHTML(s.roll)}</td><td>${escapeHTML(s.department)}</td><td>${escapeHTML(s.year)}</td><td><span class="status">Active</span></td><td class="teacher-only"><button class="action-delete" type="button" data-delete="${escapeHTML(s.roll)}">Delete</button></td></tr>`).join("")||(query?'<tr><td colspan="6">No matching students found.</td></tr>':'<tr><td colspan="6">No students added yet. Add a student to begin.</td></tr>');
   $("reportStudents").textContent=students.length;
 }
 $("studentSearch").addEventListener("input",renderStudents);
@@ -98,15 +94,18 @@ $("studentForm").addEventListener("submit",event=>{
   students.push({name,roll,department:data.department,year:data.year});saveStudents();event.target.reset();dialog.close();renderStudents();renderDashboard();showToast("Student added successfully.");
 });
 function renderAttendance(){
-  const records=getTodayRecords();pendingAttendance={};students.forEach(s=>pendingAttendance[s.roll]=records[s.roll]||"Present");
-  $("attendanceTable").innerHTML=students.map(s=>`<tr><td>${studentCell(s)}</td><td>${escapeHTML(s.roll)}</td><td>${escapeHTML(s.department)}</td><td><select class="attendance-select" data-roll="${escapeHTML(s.roll)}"><option ${pendingAttendance[s.roll]!=="Absent"?"selected":""}>Present</option><option ${pendingAttendance[s.roll]==="Absent"?"selected":""}>Absent</option></select></td></tr>`).join("")||'<tr><td colspan="4">Add students to start taking attendance.</td></tr>';
+  const records=getTodayRecords();pendingAttendance={};students.forEach(s=>pendingAttendance[s.roll]=records[s.roll]||"");
+  $("attendanceTable").innerHTML=students.map(s=>`<tr><td>${studentCell(s)}</td><td>${escapeHTML(s.roll)}</td><td>${escapeHTML(s.department)}</td><td><select class="attendance-select" data-roll="${escapeHTML(s.roll)}"><option value="" ${pendingAttendance[s.roll]?"":"selected"}>Not marked</option><option ${pendingAttendance[s.roll]==="Present"?"selected":""}>Present</option><option ${pendingAttendance[s.roll]==="Absent"?"selected":""}>Absent</option></select></td></tr>`).join("")||'<tr><td colspan="4">No students available. Add a student to start taking attendance.</td></tr>';
   updateAttendanceSummary();
 }
 $("attendanceTable").addEventListener("change",event=>{if(event.target.dataset.roll){pendingAttendance[event.target.dataset.roll]=event.target.value;updateAttendanceSummary()}});
 function updateAttendanceSummary(){const present=Object.values(pendingAttendance).filter(v=>v==="Present").length,absent=Object.values(pendingAttendance).filter(v=>v==="Absent").length;$("attendanceSummary").textContent=`${present} present · ${absent} absent`}
 $("markAllPresent").addEventListener("click",()=>{students.forEach(s=>pendingAttendance[s.roll]="Present");document.querySelectorAll(".attendance-select").forEach(select=>select.value="Present");updateAttendanceSummary()});
 $("saveAttendance").addEventListener("click",()=>{
-  attendance[todayKey]={};students.forEach(s=>attendance[todayKey][s.roll]=pendingAttendance[s.roll]||"Present");saveAttendance();renderDashboard();renderReports();showToast("Attendance saved in this browser.");
+  attendance[todayKey]={};
+  students.forEach(s=>{if(pendingAttendance[s.roll]==="Present"||pendingAttendance[s.roll]==="Absent")attendance[todayKey][s.roll]=pendingAttendance[s.roll]});
+  if(!Object.keys(attendance[todayKey]).length)delete attendance[todayKey];
+  saveAttendance();renderDashboard();renderReports();showToast("Attendance saved in this browser.");
 });
 
 const qrDialog=$("qrDialog");
