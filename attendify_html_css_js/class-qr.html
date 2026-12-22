@@ -1,0 +1,44 @@
+<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Class QR - Attendify</title><style>
+body{font-family:sans-serif;max-width:480px;margin:0 auto;padding:16px;background:#f4f5fb;color:#17213c;text-align:center}
+input,textarea,button{width:100%;box-sizing:border-box;padding:12px;margin:6px 0;font-size:16px;border-radius:8px;border:1px solid #ccd}
+button{background:#4666e5;color:#fff;border:0;font-weight:700}
+#qr svg{width:100%;max-width:320px;height:auto;background:#fff}
+ul{text-align:left}
+</style></head><body>
+<p><a href="/">Back to dashboard</a></p><h2>Class QR</h2>
+<details><summary>Add students (one per line: ROLL,Name)</summary>
+<textarea id="list" rows="6"></textarea><button id="add">Save students</button></details>
+<input id="subject" placeholder="Subject"><button id="generate">Generate QR</button>
+<div id="qr"></div><p id="timer"></p>
+<h3 id="count"></h3><h4>Present</h4><ul id="present"></ul><h4>Absent</h4><ul id="absent"></ul>
+<script>
+const $=id=>document.getElementById(id);
+const post=(url,body)=>fetch(url,{method:"POST",headers:{"Content-Type":"application/json"},body:JSON.stringify(body)});
+let ends=0;
+function fill(id,list){$(id).replaceChildren(...list.map(s=>{const li=document.createElement("li");li.textContent=s.roll+" - "+s.name;return li}))}
+async function refresh(){
+  const r=await fetch("/api/class-status");if(!r.ok)return;
+  const d=await r.json();
+  $("count").textContent=d.active?`${d.subject}: ${d.present.length} present, ${d.absent.length} absent`:"No class today yet";
+  fill("present",d.present);fill("absent",d.absent);
+}
+let local=[];try{local=JSON.parse(localStorage.getItem("attendify_students"))||[]}catch{}
+post("/api/students",{students:local}).then(refresh);
+$("add").onclick=async()=>{
+  const students=$("list").value.split("\n").map(l=>{const [roll,...n]=l.split(",");return{roll:roll.trim(),name:n.join(",").trim()}});
+  const d=await (await post("/api/students",{students})).json();
+  alert(d.saved+" students saved");refresh();
+};
+$("generate").onclick=async()=>{
+  await post("/api/students",{students:local});
+  const d=await (await post("/api/class-session",{subject:$("subject").value})).json();
+  $("qr").innerHTML=d.svg;ends=Date.now()+d.seconds*1000;refresh();
+};
+setInterval(()=>{
+  if(!ends)return;const left=Math.ceil((ends-Date.now())/1000);
+  $("timer").textContent=left>0?`QR expires in ${left}s`:"QR expired";
+  if(left<=0){$("qr").innerHTML="";}
+},1000);
+setInterval(refresh,3000);
+</script></body></html>

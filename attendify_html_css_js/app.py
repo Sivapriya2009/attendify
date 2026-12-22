@@ -1,9 +1,12 @@
 import os
 import secrets
 import sqlite3
+import time
+from datetime import datetime, timedelta, timezone
 from pathlib import Path
 
-from flask import Flask, Response, jsonify, redirect, request, send_from_directory, session
+from flask import Flask, Response, jsonify, redirect, render_template_string, request, send_from_directory, session
+from werkzeug.middleware.proxy_fix import ProxyFix
 from werkzeug.security import check_password_hash, generate_password_hash
 import qrcode
 import qrcode.image.svg
@@ -14,6 +17,7 @@ INSTANCE = ROOT / "instance"
 INSTANCE.mkdir(exist_ok=True)
 
 app = Flask(__name__)
+app.wsgi_app = ProxyFix(app.wsgi_app, x_proto=1, x_host=1)
 
 def get_secret_key():
     configured = os.environ.get("ATTENDIFY_SECRET_KEY")
@@ -162,6 +166,101 @@ def student_qr(roll):
     response.headers["Cache-Control"] = "private, no-store"
     response.headers["X-Content-Type-Options"] = "nosniff"
     return response
+
+# ---------- Class QR: students scan, staff see the count ----------
+QR_SECONDS = 120
+IST = timezone(timedelta(hours=5, minutes=30))
+
+def today():
+    return datetime.now(IST).strftime("%Y-%m-%d")
+
+def class_db():
+    db = get_db()
+    db.execute("CREATE TABLE IF NOT EXISTS students (roll TEXT PRIMARY KEY, name TEXT NOT NULL)")
+    db.execute("CREATE TABLE IF NOT EXISTS sessions (id INTEGER PRIMARY KEY AUTOINCREMENT, token TEXT UNIQUE, subject TEXT, day TEXT, expires REAL)")
+    db.execute("CREATE TABLE IF NOT EXISTS marks (session_id INTEGER, roll TEXT, device TEXT, UNIQUE(session_id, roll), UNIQUE(session_id, device))")
+    return db
+
+@app.get("/class-qr.html")
+def class_qr_page():
+    if not current_user():
+        return redirect("/login.html")
+    return send_from_directory(ROOT, "class-qr.html")
+
+@app.post("/api/students")
+def save_students():
+    if not current_user():
+        return jsonify(error="Not authenticated"), 401
+    rows = []
+    for item in (request.get_json(silent=True) or {}).get("students", []):
+        roll = str(item.get("roll", "")).strip().upper()
+        name = str(item.get("name", "")).strip()
+        if roll and name:
+            rows.append((roll, name))
+    with class_db() as db:
+        db.executemany("INSERT OR REPLACE INTO students (roll, name) VALUES (?, ?)", rows)
+    return jsonify(saved=len(rows))
+
+@app.post("/api/class-session")
+def new_session():
+    if not current_user():
+        return jsonify(error="Not authenticated"), 401
+    data = request.get_json(silent=True) or {}
+    subject = str(data.get("subject", "")).strip() or "Class"
+    token = secrets.token_urlsafe(12)
+    with class_db() as db:
+        db.execute("INSERT INTO sessions (token, subject, day, expires) VALUES (?, ?, ?, ?)",
+                   (token, subject, today(), time.time() + QR_SECONDS))
+    url = request.url_root + "scan/" + token
+    svg = qrcode.make(url, image_factory=qrcode.image.svg.SvgPathImage).to_string(encoding="unicode")
+    return jsonify(svg=svg, url=url, seconds=QR_SECONDS)
+
+@app.get("/api/class-status")
+def class_status():
+    if not current_user():
+        return jsonify(error="Not authenticated"), 401
+    with class_db() as db:
+        current = db.execute("SELECT * FROM sessions WHERE day = ? ORDER BY id DESC LIMIT 1", (today(),)).fetchone()
+        if not current:
+            return jsonify(active=False, present=[], absent=[])
+        rows = db.execute("SELECT s.roll, s.name, m.roll IS NOT NULL AS here FROM students s "
+                          "LEFT JOIN marks m ON m.roll = s.roll AND m.session_id = ? ORDER BY s.roll",
+                          (current["id"],)).fetchall()
+    return jsonify(active=True, subject=current["subject"],
+                   present=[{"roll": r["roll"], "name": r["name"]} for r in rows if r["here"]],
+                   absent=[{"roll": r["roll"], "name": r["name"]} for r in rows if not r["here"]])
+
+SCAN_PAGE = """<!doctype html><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Attendify</title>
+<body style="font-family:sans-serif;max-width:360px;margin:40px auto;padding:0 16px;text-align:center">
+<h2 style="color:#4666e5">Attendify</h2><p>{{ message }}</p>
+{% if form %}<form method="post">
+<input name="roll" placeholder="Roll number" required style="width:100%;padding:14px;font-size:18px;box-sizing:border-box">
+<button style="width:100%;padding:14px;margin-top:12px;font-size:18px;background:#4666e5;color:#fff;border:0;border-radius:8px">Mark present</button>
+</form>{% endif %}</body>"""
+
+@app.route("/scan/<token>", methods=["GET", "POST"])
+def scan(token):
+    def page(message, form=False):
+        return render_template_string(SCAN_PAGE, message=message, form=form)
+    with class_db() as db:
+        current = db.execute("SELECT * FROM sessions WHERE token = ?", (token,)).fetchone()
+        if not current or time.time() > current["expires"]:
+            return page("QR expired. Ask your staff for a new QR.")
+        if request.method == "GET":
+            return page(current["subject"] + ": enter your roll number", True)
+        roll = request.form.get("roll", "").strip().upper()
+        student = db.execute("SELECT name FROM students WHERE roll = ?", (roll,)).fetchone()
+        if not student:
+            return page("Roll number not found. Check and try again.", True)
+        device = session.get("device") or secrets.token_hex(16)
+        session["device"] = device
+        session.permanent = True
+        try:
+            db.execute("INSERT INTO marks VALUES (?, ?, ?)", (current["id"], roll, device))
+        except sqlite3.IntegrityError:
+            return page("Already marked: this phone or roll number was used for this class.")
+    return page("Attendance marked for " + student["name"])
 
 if __name__ == "__main__":
     init_db()
