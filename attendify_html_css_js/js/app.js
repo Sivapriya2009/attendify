@@ -281,3 +281,24 @@ $("exportCsv").addEventListener("click",()=>{
 });
 $("logoutButton").addEventListener("click",async()=>{await fetch("/api/logout",{method:"POST",credentials:"same-origin"});window.location.replace("login.html")});
 renderDashboard();renderStudents();renderAttendance();renderReports();
+
+// Class QR: show server attendance on the dashboard
+const classQrLink=document.createElement("a");
+classQrLink.href="/class-qr.html";classQrLink.textContent="Class QR (students scan)";
+classQrLink.style.cssText="position:fixed;right:16px;bottom:16px;z-index:50;padding:14px 18px;border-radius:12px;background:#4666e5;color:#fff;font-weight:700;text-decoration:none";
+document.body.appendChild(classQrLink);
+async function syncClassAttendance(){
+  const response=await fetch("/api/class-status",{credentials:"same-origin"});
+  if(!response.ok)return;
+  const data=await response.json();
+  if(!data.active)return;
+  const records=attendance[todayKey]||(attendance[todayKey]={});
+  const scanned=new Set(data.present.map(s=>s.roll));
+  students.forEach(s=>{
+    const roll=s.roll.toUpperCase();
+    if(scanned.has(roll))records[s.roll]="Present";
+    else if(!records[s.roll])records[s.roll]="Absent";
+  });
+  saveAttendance();renderDashboard();renderReports();
+}
+syncClassAttendance();setInterval(syncClassAttendance,5000);
