@@ -57,14 +57,13 @@ def init_db():
             )
         """)
         account_count = connection.execute("SELECT COUNT(*) FROM users").fetchone()[0]
-        if account_count == 0:
+        if account_count = connection.execute("SELECT COUNT(*) FROM users").fetchone()[0]
+        admin_email = os.environ.get("ADMIN_EMAIL", "").strip().lower()
+        admin_password = os.environ.get("ADMIN_PASSWORD", "")
+        if account_count == 0 and admin_email and admin_password:
             connection.execute(
                 "INSERT INTO users (name, email, password_hash) VALUES (?, ?, ?)",
-                (
-                    "Sivapriya",
-                    "sivapriya@example.com",
-                    generate_password_hash("sivapriya"),
-                ),
+                ("Sivapriya", admin_email, generate_password_hash(admin_password)),
             )
 
 def current_user():
