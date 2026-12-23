@@ -57,14 +57,12 @@ def init_db():
             )
         """)
         account_count = connection.execute("SELECT COUNT(*) FROM users").fetchone()[0]
-        if account_count == 0:
+        admin_email = os.environ.get("ADMIN_EMAIL", "").strip().lower()
+        admin_password = os.environ.get("ADMIN_PASSWORD", "")
+        if account_count == 0 and admin_email and admin_password:
             connection.execute(
                 "INSERT INTO users (name, email, password_hash) VALUES (?, ?, ?)",
-                (
-                    "Sivapriya",
-                    "sivapriya@example.com",
-                    generate_password_hash("sivapriya"),
-                ),
+                ("Sivapriya", admin_email, generate_password_hash(admin_password)),
             )
 
 def current_user():
@@ -94,6 +92,8 @@ def login_page():
 def static_files(filename):
     if ".." in filename or not (filename in ("index.html", "login.html") or filename.startswith(("css/", "js/"))):
         return "Not found", 404
+    if filename.endswith(".py"):
+        return "Not found", 404
     public_files = {"login.html", "css/styles.css", "js/login.js"}
     protected = filename in {"index.html"} or filename.startswith("js/") or filename.startswith("css/")
     if protected and filename not in public_files and not current_user():
@@ -102,6 +102,8 @@ def static_files(filename):
 
 @app.post("/api/signup")
 def signup():
+    if os.environ.get("ALLOW_SIGNUP") != "1":
+        return jsonify(error="New account creation is closed."), 403
     data = request.get_json(silent=True) or request.form
     name = str(data.get("name", "")).strip()
     email = str(data.get("email", "")).strip().lower()
@@ -247,9 +249,10 @@ def scan(token):
         current = db.execute("SELECT * FROM sessions WHERE token = ?", (token,)).fetchone()
         if not current or time.time() > current["expires"]:
             return page("QR expired. Ask your staff for a new QR.")
-        if request.method == "GET":
-            return page(current["subject"] + ": enter your roll number", True)
-        roll = request.form.get("roll", "").strip().upper()
+        saved = session.get("roll")
+        if request.method == "GET" and not saved:
+            return page(current["subject"] + ": first time only, enter your roll number", True)
+        roll = saved or request.form.get("roll", "").strip().upper()
         student = db.execute("SELECT name FROM students WHERE roll = ?", (roll,)).fetchone()
         if not student:
             return page("Roll number not found. Check and try again.", True)
@@ -260,6 +263,7 @@ def scan(token):
             db.execute("INSERT INTO marks VALUES (?, ?, ?)", (current["id"], roll, device))
         except sqlite3.IntegrityError:
             return page("Already marked: this phone or roll number was used for this class.")
+        session["roll"] = roll
     return page("Attendance marked for " + student["name"])
 
 if __name__ == "__main__":
